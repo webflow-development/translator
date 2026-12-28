@@ -17,7 +17,6 @@ async Task Reject(Func<Task> test)
     throw new Exception("Expected rejection.");
 }
 Task<string> Read(string s, CancellationToken ct = default) => ResponseStream.ReadAsync(new StringReader(s), ct);
-await DemoChecks.RunAsync(Check);
 await AuthChecks.RunAsync(Check);
 await Check("ChatGPT sign-in starts fresh without previous-account hints", () =>
 {

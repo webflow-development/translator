@@ -8,11 +8,7 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder().UseMauiApp<App>();
-        builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromMinutes(3) });
-        builder.Services.AddSingleton<ChatGptAuth>();
-        builder.Services.AddSingleton<OpenAiTranslator>();
-        builder.Services.AddSingleton<OpenAiSpeechClient>();
-        builder.Services.AddSingleton<OpenAiVoiceSettings>();
+        builder.Services.AddSingleton<LocalTranslator>();
         builder.Services.AddSingleton<SpeechOutput>();
         builder.Services.AddSingleton(new ConversationStore(Path.Combine(FileSystem.Current.AppDataDirectory, "conversations")));
 #if IOS
