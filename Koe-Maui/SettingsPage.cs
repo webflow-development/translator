@@ -167,5 +167,6 @@ public sealed class SettingsPage : ContentPage
         Note("Transliteration adds a Latin-script reading for languages such as Japanese and Mandarin.");
 
         Note("Conversations and their photos are saved on this device. Swipe left on a chat in Chats to delete it.");
+        Note($"Version {Microsoft.Maui.ApplicationModel.AppInfo.Current.VersionString} (Build {Microsoft.Maui.ApplicationModel.AppInfo.Current.BuildString})");
     }
 }
