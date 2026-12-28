@@ -37,10 +37,11 @@
       <Kind>Static</Kind>
       <ForceLoad>true</ForceLoad>
       <IsCxx>true</IsCxx>
-      <Frameworks>Accelerate Vision NaturalLanguage Foundation</Frameworks>
+      <Frameworks>Accelerate Vision NaturalLanguage Foundation CoreFoundation</Frameworks>
     </NativeReference>
     <BundleResource Include="obj/local/koe.gguf" LogicalName="koe.gguf" />
     <BundleResource Include="obj/local/llama-license.txt" LogicalName="llama-license.txt" />
-    <BundleResource Include="obj/local/qwen-license.txt" LogicalName="qwen-license.txt" />
+    <BundleResource Include="obj/local/gemma-terms.html" LogicalName="gemma-terms.html" />
+    <BundleResource Include="obj/local/NOTICE.txt" LogicalName="NOTICE.txt" />
   </ItemGroup>
 </Project>

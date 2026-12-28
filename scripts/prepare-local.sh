@@ -10,7 +10,7 @@ case "${1:-}" in
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-rev=74d4f5b041ad837153b0e90fc864b8290e01d8d5
+rev=541bf376229d6c5cb61e4eb59b3c7629755b8271
 curl --fail --location --retry 3 "https://github.com/ggml-org/llama.cpp/archive/$rev.tar.gz" -o "$work/src.tar.gz"
 tar -xzf "$work/src.tar.gz" -C "$work"
 src="$work/llama.cpp-$rev"
@@ -26,12 +26,16 @@ xcrun --sdk "$sdk" clang++ -std=c++17 -O3 -fobjc-arc -target "$triple" -isysroot
 find "$work/build" -type f \( -name 'libllama.a' -o -name 'libggml*.a' \) > "$work/libs"
 xcrun libtool -static -o "$out/libkoe-$1.a" "$work/Koe.o" -filelist "$work/libs"
 cp "$src/LICENSE" "$out/llama-license.txt"
-curl -fsSL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o "$out/qwen-license.txt"
-model=qwen2.5-1.5b-instruct-q4_k_m.gguf
-hash=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+curl -fsSL --retry 3 https://gemma.ai/resources/terms/ -o "$out/gemma-terms.html"
+cat > "$out/NOTICE.txt" <<'NOTICE'
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+This model file is a text-only Q4_K_M GGUF conversion of Google's TranslateGemma 4B instruction-tuned weights by Menterium.
+NOTICE
+model=translategemma-4b-it-Q4_K_M.gguf
+hash=e7d9523174272fca61264b339f06d10c6115426267bb0f752b0124084e487b8e
 verify() { echo "$hash  $1" | shasum -a 256 -c -; }
 if ! test -f "$out/koe.gguf" || ! verify "$out/koe.gguf"; then
-  curl -fL --retry 3 "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/$model" -o "$work/model"
+  curl -fL --retry 3 "https://huggingface.co/Menterium/translategemma-4b-it-GGUF/resolve/main/$model" -o "$work/model"
   verify "$work/model"
   mv "$work/model" "$out/koe.gguf"
 fi
