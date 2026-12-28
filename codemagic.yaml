@@ -47,6 +47,7 @@ workflows:
           mkdir -p artifacts
           python3 scripts/select-signing.py > artifacts/signing.env
           source artifacts/signing.env
+          bash scripts/prepare-local.sh ios-arm64
           dotnet publish Koe-Maui/Koe.csproj \
             -f net10.0-ios -c Release \
             -p:RuntimeIdentifier=ios-arm64 \
@@ -83,6 +84,7 @@ workflows:
           dotnet workload install maui-ios --version 10.0.402.1
           dotnet run --project tests/Koe.CoreChecks/Koe.CoreChecks.csproj -c Release
           mkdir -p artifacts
+          bash scripts/prepare-local.sh iossimulator-arm64
           dotnet build Koe-Maui/Koe.csproj -f net10.0-ios -c Debug \
             -p:RuntimeIdentifier=iossimulator-arm64 -p:EnableCodeSigning=false \
             -bl:artifacts/koe-ios-check.binlog

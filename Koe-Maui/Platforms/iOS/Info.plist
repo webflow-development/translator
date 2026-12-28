@@ -20,5 +20,4 @@
   <key>NSPhotoLibraryAddUsageDescription</key><string>Koe needs access to take a photo with the camera.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Koe recognizes spoken sentences to translate them.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>ch.paulo.koe</string><key>CFBundleURLSchemes</key><array><string>koeapp</string></array></dict></array>
 </dict></plist>

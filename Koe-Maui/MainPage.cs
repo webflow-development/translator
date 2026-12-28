@@ -26,16 +26,14 @@ sealed class ConversationTemplateSelector(DataTemplate translation, DataTemplate
         : translation;
 }
 
-public sealed partial class MainPage : ContentPage
+public sealed class MainPage : ContentPage
 {
     static readonly Color Ink = Color.FromArgb("#19384E"), Muted = Color.FromArgb("#638295"), Blue = Color.FromArgb("#568FBE");
-    readonly ChatGptAuth auth;
-    readonly OpenAiTranslator translator;
+    readonly LocalTranslator translator;
     readonly SpeechDraft recording;
     readonly SpeechOutput playback;
-    readonly OpenAiVoiceSettings voiceSettings;
-    readonly ConversationStore normalConversationStore;
-    readonly ConversationListView normalConversationList;
+    readonly ConversationStore conversationStore;
+    readonly ConversationListView conversationList;
     readonly VerticalStackLayout composer;
     readonly ImageButton chatBack = new() { Source = "back.png", WidthRequest = 44, HeightRequest = 44, CornerRadius = 22, Padding = 11, BackgroundColor = Color.FromArgb("#E8F2F9") };
     readonly ImageButton newConversation = new() { Source = "compose.png", WidthRequest = 44, HeightRequest = 44, CornerRadius = 22, Padding = 10, BackgroundColor = Color.FromArgb("#E8F2F9") };
@@ -72,27 +70,17 @@ public sealed partial class MainPage : ContentPage
     readonly Border attachmentCard;
     ImageAttachment? pendingImage;
     bool pickingAttachment;
-    readonly Button connect = new() { Text = "Continue with ChatGPT", BackgroundColor = Blue, TextColor = Colors.White, CornerRadius = 18, FontSize = 14 };
-    readonly Button tryDemo = new() { Text = "Try demo", BackgroundColor = Colors.White, TextColor = Ink, CornerRadius = 18, FontSize = 14 };
-    const string SignInExplanation = "Sign in with ChatGPT to enable recording, translations and AI replies. No separate Koe account is needed.";
-    readonly Label signInExplanation = new() { Text = SignInExplanation, TextColor = Muted, FontSize = 13 };
-    bool promptingForSignIn;
     readonly Button send = new() { Text = "↑", FontSize = 30, WidthRequest = 56, HeightRequest = 56, CornerRadius = 28, Padding = 0, BackgroundColor = Blue, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
     readonly Button shutter = new() { ImageSource = "microphone.png", FontSize = 28, WidthRequest = 78, HeightRequest = 78, CornerRadius = 39, Padding = 0, BackgroundColor = Color.FromArgb("#CF4F55"), TextColor = Colors.White };
     readonly Button cancel = new() { Text = "×  Discard input", FontSize = 14, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#B63E46"), IsVisible = false, MinimumHeightRequest = 44, Padding = new Thickness(12, 6) };
     readonly Button firstSpeaker = LanguageButton("English"), secondSpeaker = LanguageButton("Japanese");
-    readonly Button aiSpeaker = new() { Text = "AI", FontSize = 14, FontAttributes = FontAttributes.Bold, WidthRequest = 52, HeightRequest = 36, CornerRadius = 18, Padding = 0, TextColor = Color.FromArgb("#205C3B"), BackgroundColor = Colors.White, BorderColor = Color.FromArgb("#9ACCAF"), BorderWidth = 1 };
     readonly Label status = new() { FontSize = 12, TextColor = Muted, HorizontalTextAlignment = TextAlignment.Center, IsVisible = false };
-    TranslationModel[] availableModels = [];
-    bool updatingModels, loadingModels;
-    string selectedModelId = Preferences.Default.Get("koe.model", "");
     readonly Label prompt = new() { FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = Ink };
     readonly Label hint = new() { FontSize = 12, TextColor = Muted };
     readonly ActivityIndicator progress = new() { Color = Colors.White, WidthRequest = 42, HeightRequest = 42, IsVisible = false, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center, InputTransparent = true, ZIndex = 1 };
-    readonly Border signInCard;
     readonly Border shutterRing;
     CancellationTokenSource? operation;
-    bool busy, pageVisible, syncingDraft, pausingForEdit, recognizingSpeech;
+    bool busy, pageVisible, syncingDraft, pausingForEdit;
     bool discardingInput;
     readonly ConversationMode mode = new();
     ConversationLanguage first = ConversationLanguage.Get(Preferences.Default.Get("koe.language.first", "en"));
@@ -100,11 +88,11 @@ public sealed partial class MainPage : ContentPage
     ConversationLanguage SourceLanguage => mode.FromFirst ? first : second;
     ConversationLanguage TargetLanguage => mode.FromFirst ? second : first;
 
-    public MainPage(ChatGptAuth auth, OpenAiTranslator translator, ISpeechCapture speech, SpeechOutput playback, OpenAiVoiceSettings voiceSettings, ConversationStore conversationStore)
+    public MainPage(LocalTranslator translator, ISpeechCapture speech, SpeechOutput playback, ConversationStore conversationStore)
     {
         if (first.Code == second.Code) second = ConversationLanguage.All.First(x => x.Code != first.Code);
-        this.auth = auth; this.translator = translator; this.playback = playback; this.voiceSettings = voiceSettings;
-        normalConversationStore = conversationStore; recording = new SpeechDraft(speech);
+        this.translator = translator; this.playback = playback;
+        this.conversationStore = conversationStore; recording = new SpeechDraft(speech);
         NavigationPage.SetHasNavigationBar(this, false);
         Title = "Koe"; BackgroundColor = Color.FromArgb("#F0F6FA");
         // Resize the whole chat above the keyboard, including the composer and send button.
@@ -126,11 +114,6 @@ public sealed partial class MainPage : ContentPage
         header.Add(newConversation, 0, 0);
         header.Add(new Label { Text = "Koe", FontSize = 23, FontAttributes = FontAttributes.Bold, TextColor = Ink, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center, MaxLines = 1 }, 1, 0);
         header.Add(menu, 2, 0);
-        signInCard = new Border
-        {
-            Margin = new Thickness(16, 10), Padding = 14, StrokeThickness = 0, BackgroundColor = Color.FromArgb("#E1EEF8"), StrokeShape = new RoundRectangle { CornerRadius = 18 },
-            Content = new VerticalStackLayout { Spacing = 9, Children = { new Label { Text = "ChatGPT sign-in required", TextColor = Ink, FontSize = 17, FontAttributes = FontAttributes.Bold }, signInExplanation, connect, tryDemo } }
-        };
         messages = new CollectionView
         {
             Margin = new Thickness(14, 0), ItemsSource = turns, SelectionMode = SelectionMode.None,
@@ -142,21 +125,18 @@ public sealed partial class MainPage : ContentPage
             } },
             ItemTemplate = new ConversationTemplateSelector(new DataTemplate(() => CreateBubble(ConversationTurnKind.Translation)), new DataTemplate(() => CreateBubble(ConversationTurnKind.AiQuestion)), new DataTemplate(() => CreateBubble(ConversationTurnKind.AiAnswer)))
         };
-        normalConversationList = new ConversationListView(conversationStore, OpenConversationInlineAsync);
-        demoConversationList = new ConversationListView(demoConversationStore, OpenConversationInlineAsync);
-        var conversationArea = new Grid { Children = { messages, normalConversationList, demoConversationList } };
+        conversationList = new ConversationListView(conversationStore, OpenConversationInlineAsync);
+        var conversationArea = new Grid { Children = { messages, conversationList } };
         var languages = new Grid
         {
             ColumnSpacing = 6,
             ColumnDefinitions =
             {
-                new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto),
-                new ColumnDefinition(GridLength.Star)
+                new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star)
             }
         };
         languages.Add(firstSpeaker, 0, 0);
-        languages.Add(aiSpeaker, 1, 0);
-        languages.Add(secondSpeaker, 2, 0);
+        languages.Add(secondSpeaker, 1, 0);
         var input = new Grid { ColumnSpacing = 6, ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
         input.Add(attach, 0, 0); input.Add(draft, 1, 0);
         var attachmentRow = new Grid { ColumnSpacing = 10, ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
@@ -186,9 +166,7 @@ public sealed partial class MainPage : ContentPage
             } }
         };
         var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
-        root.Add(header, 0, 0); root.Add(signInCard, 0, 1); root.Add(conversationArea, 0, 2); root.Add(livePreview, 0, 3); root.Add(composer, 0, 4);
-        demoControls = CreateDemoControls();
-        root.Add(demoControls, 0, 1);
+        root.Add(header, 0, 0); root.Add(conversationArea, 0, 2); root.Add(livePreview, 0, 3); root.Add(composer, 0, 4);
         root.SizeChanged += (_, _) => ScrollToLatest();
         Content = root;
         SemanticProperties.SetDescription(send, "Send message, translate and switch speakers");
@@ -196,8 +174,6 @@ public sealed partial class MainPage : ContentPage
         SemanticProperties.SetDescription(removeAttachment, "Remove image");
         attach.Clicked += async (_, _) => await PickAttachmentAsync();
         removeAttachment.Clicked += (_, _) => { if (!busy) SetAttachment(null); };
-        connect.Clicked += async (_, _) => await ConnectAsync();
-        tryDemo.Clicked += async (_, _) => await StartDemoAsync();
         shutter.Clicked += async (_, _) => await TogglePauseAsync();
         send.Clicked += async (_, _) => await SendTextAsync();
         SemanticProperties.SetDescription(cancel, "Stop and delete the current input and attached image");
@@ -208,7 +184,6 @@ public sealed partial class MainPage : ContentPage
         };
         firstSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(true, first.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); } };
         secondSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(false, second.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); } };
-        aiSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectAi(); SetStatus(null); UpdateControls(); MarkConversationChanged(); } };
         draft.TextChanged += (_, _) => { if (!syncingDraft) recording.Edit(draft.Text ?? ""); UpdateControls(); };
         draft.Focused += async (_, _) =>
         {
@@ -230,19 +205,12 @@ public sealed partial class MainPage : ContentPage
         UpdateControls();
     }
 
-    public async Task LoadAccountAsync()
-    {
-        try { await auth.LoadAsync(); }
-        catch { SetStatus("Could not load your sign-in. Please reconnect."); }
-        UpdateControls();
-    }
-
     ConversationSnapshot CaptureConversation() => new(conversationId, conversationCreatedAt, first.Code, second.Code,
         turns.Select(turn => new ConversationMessage(turn.Source, turn.Target, turn.Original, turn.Translation,
             turn.SourceTransliteration, turn.TargetTransliteration, turn.Attachment, turn.FromFirst, turn.Kind,
             turn.Citations?.ToArray(), turn.WebSearchUsed)).ToArray())
     {
-        Draft = recording.Text, DraftImage = pendingImage, IsAi = mode.IsAi,
+        Draft = recording.Text, DraftImage = pendingImage, IsAi = false,
         FromFirst = mode.FromFirst, LastSpeakerCode = mode.LastSpeakerCode
     };
 
@@ -266,18 +234,18 @@ public sealed partial class MainPage : ContentPage
         var snapshot = CaptureConversation(); // Capture before any await or a chat switch.
         conversationDirty = false;
         var previous = pendingSave;
-        pendingSave = SaveAfterAsync(previous, snapshot, conversationStore);
+        pendingSave = SaveAfterAsync(previous, snapshot);
         return pendingSave;
     }
 
-    async Task SaveAfterAsync(Task previous, ConversationSnapshot snapshot, ConversationStore store)
+    async Task SaveAfterAsync(Task previous, ConversationSnapshot snapshot)
     {
         try { await previous; }
         catch { /* Retry the latest complete snapshot after an earlier failed save. */ }
-        try { await store.SaveAsync(snapshot); }
+        try { await conversationStore.SaveAsync(snapshot); }
         catch (Exception ex)
         {
-            if (ReferenceEquals(store, conversationStore) && snapshot.Id == conversationId) conversationDirty = true;
+            if (snapshot.Id == conversationId) conversationDirty = true;
             throw new IOException("Could not save this conversation. Please check the available storage and try again.", ex);
         }
     }
@@ -324,12 +292,10 @@ public sealed partial class MainPage : ContentPage
         try
         {
             ++playbackRevision; playback.Stop(); recording.Clear();
-            demoPrefilledText = null;
-            demoInstruction.Text = "Choose Example to load a prepared phrase, photo or AI question.";
             conversationId = snapshot?.Id ?? Guid.NewGuid();
             conversationCreatedAt = snapshot?.CreatedAt ?? DateTimeOffset.UtcNow;
-            first = SavedLanguage(snapshot?.FirstLanguageCode ?? (IsDemo ? "en" : Preferences.Default.Get("koe.language.first", "en")));
-            second = SavedLanguage(snapshot?.SecondLanguageCode ?? (IsDemo ? "ja" : Preferences.Default.Get("koe.language.second", "ja")));
+            first = SavedLanguage(snapshot?.FirstLanguageCode ?? Preferences.Default.Get("koe.language.first", "en"));
+            second = SavedLanguage(snapshot?.SecondLanguageCode ?? Preferences.Default.Get("koe.language.second", "ja"));
             if (first.Code == second.Code) second = ConversationLanguage.All.First(x => x.Code != first.Code);
             turns.Clear();
             if (snapshot is not null)
@@ -337,7 +303,7 @@ public sealed partial class MainPage : ContentPage
                     turns.Add(new(message.Source, message.Target, message.Original, message.Translation,
                         message.SourceTransliteration, message.TargetTransliteration, message.Attachment, message.FromFirst,
                         message.Kind, message.Citations, message.WebSearchUsed));
-            mode.Restore(snapshot?.IsAi ?? false, snapshot?.FromFirst ?? true, snapshot?.LastSpeakerCode);
+            mode.Restore(false, snapshot?.FromFirst ?? true, snapshot?.LastSpeakerCode);
             recording.Edit(snapshot?.Draft ?? "");
             SyncDraft(); SetAttachment(snapshot?.DraftImage);
             livePreview.IsVisible = false; liveTranslation.Text = ""; SetStatus(null);
@@ -595,45 +561,30 @@ public sealed partial class MainPage : ContentPage
         var revision = ++playbackRevision;
         try
         {
-            if (!IsDemo && playback.UsesOpenAi) SetStatus("Preparing OpenAI voice … Tap the speaker again to stop.");
-            var started = await playback.SpeakAsync(text, language.Code, SelectedVoice(language.Code), useNativeVoice: IsDemo);
+            await playback.SpeakAsync(text, language.Code, Preferences.Default.Get("koe.voice." + language.Code, ""));
             if (revision == playbackRevision && pageVisible && !busy && !recording.IsRecording)
-                SetStatus(IsDemo ? "Demo playback · iPhone voice" : started && playback.UsesOpenAi ? "OpenAI voice (AI-generated) · tap the speaker to stop." : null);
+                SetStatus(null);
         }
         catch (Exception ex) { if (revision == playbackRevision && pageVisible && !busy && !recording.IsRecording) SetStatus(ex.Message); }
     }
 
     public async Task ShowVoicesAsync()
     {
-        if (!IsDemo && voiceSettings.Enabled) { await ShowOpenAiVoiceSettingsAsync(); return; }
-        var language = await PickLanguageAsync("Voice language", IsDemo ? [ConversationLanguage.Get("en"), ConversationLanguage.Get("ja")] : ConversationLanguage.All);
+        var language = await PickLanguageAsync("Voice language", ConversationLanguage.All);
         if (language is null) return;
         var voices = playback.GetVoices(language.Code);
         if (voices.Count == 0)
         {
-            await DisplayAlertAsync("No iPhone voice available", IsDemo ? "No iPhone voice is available for this language on this device. Demo playback uses installed iPhone voices." : "No iPhone voice is available for this language. You can enable OpenAI voice in Koe Settings instead.", "OK");
+            await DisplayAlertAsync("No iPhone voice available", "No iPhone voice is available for this language.", "OK");
             return;
         }
         var choices = voices.Select((voice, index) => $"{index + 1}. {voice.DisplayName}").ToArray();
         var selected = await DisplayActionSheetAsync($"{language.Name} · {voices.Count} voices", "Cancel", null, choices);
         var selection = Array.IndexOf(choices, selected);
         if (selection < 0) return;
-        if (IsDemo) demoVoices[language.Code] = voices[selection].Id;
-        else Preferences.Default.Set("koe.voice." + language.Code, voices[selection].Id);
-        try { await playback.SpeakAsync(language.Greeting, language.Code, voices[selection].Id, useNativeVoice: IsDemo); }
+        Preferences.Default.Set("koe.voice." + language.Code, voices[selection].Id);
+        try { await playback.SpeakAsync(language.Greeting, language.Code, voices[selection].Id); }
         catch (Exception ex) { SetStatus(ex.Message); }
-    }
-
-    public async Task ShowOpenAiVoiceSettingsAsync()
-    {
-        if (IsDemo)
-        {
-            await DisplayAlertAsync("Demo speech", "Demo playback uses iPhone voices. OpenAI voice can be configured with a personal API key after leaving the demo.", "OK");
-            return;
-        }
-        ++playbackRevision;
-        playback.Stop();
-        await (settingsNavigation ?? Navigation).PushModalAsync(new OpenAiVoicePage(voiceSettings));
     }
 
     async Task CopyTextAsync(string text)
@@ -657,57 +608,12 @@ public sealed partial class MainPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing(); pageVisible = true;
-        await LoadAccountAsync();
         if (!initializedConversations)
         {
             initializedConversations = true;
             await conversationList.RefreshAsync();
         }
         UpdateControls();
-        await RefreshModelsAsync();
-    }
-
-    public async Task RefreshModelsAsync()
-    {
-        if (IsDemo || !auth.IsConnected)
-        {
-            availableModels = [];
-            NotifyModelChoices();
-            return;
-        }
-        if (loadingModels) return;
-        loadingModels = true;
-        NotifyModelChoices();
-        var connection = auth.ConnectionKey;
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var available = await translator.GetModelsAsync(timeout.Token);
-            if (IsDemo || !auth.IsConnected || auth.ConnectionKey != connection) return;
-            var selected = available.FirstOrDefault(x => x.Id == selectedModelId) ?? available[0];
-            availableModels = available;
-            selectedModelId = selected.Id;
-            Preferences.Default.Set("koe.model", selectedModelId);
-        }
-        catch (Exception) { if (!IsDemo && !busy && auth.IsConnected && pageVisible) SetStatus("Could not load model choices. Reconnect to refresh the list."); }
-        finally
-        {
-            loadingModels = false; UpdateControls(); NotifyModelChoices();
-            if (!IsDemo && auth.IsConnected && auth.ConnectionKey != connection) await RefreshModelsAsync();
-        }
-    }
-
-    void NotifyModelChoices()
-    {
-        updatingModels = true;
-        try
-        {
-            OnPropertyChanged(nameof(AvailableModels));
-            OnPropertyChanged(nameof(SelectedModel));
-            OnPropertyChanged(nameof(ModelChoiceHint));
-            OnPropertyChanged(nameof(CanSelectModel));
-        }
-        finally { updatingModels = false; }
     }
 
     protected override void OnDisappearing()
@@ -721,15 +627,13 @@ public sealed partial class MainPage : ContentPage
 
     async Task PickAttachmentAsync()
     {
-        if (IsDemo) { await ChooseDemoExampleAsync("Menu photo"); return; }
         if (busy) return;
         draft.Unfocus();
-        recognizingSpeech = mode.IsAi && recording.IsRecording;
         discardingInput = false; busy = true; pickingAttachment = true; operation = new CancellationTokenSource(); UpdateControls();
         try
         {
             if (recording.IsRecording) await recording.PauseAsync(operation.Token);
-            recognizingSpeech = false; UpdateControls();
+            UpdateControls();
             var choice = await DisplayActionSheetAsync("Add image", "Cancel", null, "Choose photo", "Camera", "Choose image file");
             FileResult? file = null;
             switch (choice)
@@ -768,40 +672,14 @@ public sealed partial class MainPage : ContentPage
     public string FirstLanguageName => first.Name;
     public string SecondLanguageName => second.Name;
     public string CurrentTextSize => TextSizeLabel;
-    public bool IsAccountConnected => !IsDemo && auth.IsConnected;
-    public bool IsAccountDisconnected => !IsAccountConnected;
-    public string AccountName => auth.AccountLabel;
-    public IReadOnlyList<TranslationModel> AvailableModels => availableModels;
-    public bool CanSelectModel => !IsDemo && auth.IsConnected && !busy && !recording.HasTurn && !loadingModels && availableModels.Length > 0;
-    public string ModelChoiceHint => !auth.IsConnected ? "Connect ChatGPT to choose a model."
-        : loadingModels ? "Loading your account's models …"
-        : availableModels.Length == 0 ? "Could not load models. Close Settings and reopen to retry."
-        : "Applies to translations and AI replies.";
-    public TranslationModel? SelectedModel
-    {
-        get => availableModels.FirstOrDefault(model => model.Id == selectedModelId);
-        set
-        {
-            if (updatingModels || !CanSelectModel || value is null || !availableModels.Any(model => model.Id == value.Id) || value.Id == selectedModelId) return;
-            selectedModelId = value.Id;
-            Preferences.Default.Set("koe.model", selectedModelId);
-            OnPropertyChanged(nameof(SelectedModel));
-        }
-    }
-
     public Task ShowSettingsAsync(INavigation? navigation = null)
     {
         settingsNavigation = navigation ?? Navigation;
-        return settingsNavigation.PushModalAsync(new SettingsPage(this, voiceSettings));
+        return settingsNavigation.PushModalAsync(new SettingsPage(this));
     }
 
     public async Task ChangeLanguageAsync(bool changeFirst)
     {
-        if (IsDemo)
-        {
-            await DisplayAlertAsync("Demo languages", "The prepared examples use English and Japanese. Tap either speaker to change direction.", "OK");
-            return;
-        }
         var other = changeFirst ? second : first;
         var selected = await PickLanguageAsync(changeFirst ? "First speaker's language" : "Second speaker's language",
             ConversationLanguage.All.Where(x => x.Code != other.Code).ToArray());
@@ -817,7 +695,7 @@ public sealed partial class MainPage : ContentPage
     public void SetTransliteration(bool value)
     {
         showTransliteration = value;
-        if (!IsDemo) Preferences.Default.Set("koe.show-transliteration", value);
+        Preferences.Default.Set("koe.show-transliteration", value);
         OnPropertyChanged(nameof(ShowTransliteration));
         ScrollToLatest();
     }
@@ -880,7 +758,7 @@ public sealed partial class MainPage : ContentPage
     {
         if (selection is not ("Small" or "Medium" or "Large")) return;
         textSize = selection == "Small" ? "Klein" : selection == "Large" ? "Groß" : "Mittel";
-        if (!IsDemo) Preferences.Default.Set("koe.text-size", textSize);
+        Preferences.Default.Set("koe.text-size", textSize);
         OnPropertyChanged(nameof(MessageFontSize));
         OnPropertyChanged(nameof(OriginalFontSize));
         OnPropertyChanged(nameof(ReadingFontSize));
@@ -889,50 +767,10 @@ public sealed partial class MainPage : ContentPage
         ScrollToLatest();
     }
 
-    public async Task ConnectAsync()
-    {
-        if (IsDemo) { await ExitDemoAsync(); return; }
-        if (busy || recording.HasTurn) return;
-        signInExplanation.Text = SignInExplanation;
-        discardingInput = false; busy = true; operation = new CancellationTokenSource(); UpdateControls();
-        try
-        {
-            if (auth.IsConnected) { await auth.SignOutAsync(operation.Token); translator.ClearModels(); SetStatus("Signed out."); }
-            else
-            {
-                await auth.SignInAsync(operation.Token);
-                SetStatus(null);
-            }
-        }
-        catch (OperationCanceledException) { SetStatus("Sign-in cancelled."); }
-        catch (Exception ex) { signInExplanation.Text = ex.Message; SetStatus(ex.Message); }
-        finally { FinishOperation(); await RefreshModelsAsync(); }
-    }
-
-    async Task ShowSignInRequiredAsync()
-    {
-        if (busy || promptingForSignIn || leavingConversation) return;
-        promptingForSignIn = true;
-        draft.Unfocus();
-        UpdateControls();
-        try
-        {
-            SetStatus("Connect ChatGPT before recording or sending a message. Your draft has been kept.");
-            if (await DisplayAlertAsync("Connect ChatGPT", "Recording, translation and AI replies require a ChatGPT connection. Your draft will be kept. Connect first, then tap the microphone or send button again.", "Connect ChatGPT", "Not now") && !auth.IsConnected)
-            {
-                promptingForSignIn = false;
-                await ConnectAsync();
-            }
-        }
-        finally { promptingForSignIn = false; UpdateControls(); }
-    }
-
     async Task TogglePauseAsync()
     {
-        if (busy || promptingForSignIn || leavingConversation) return;
-        if (!IsDemo && !auth.IsConnected) { await ShowSignInRequiredAsync(); return; }
+        if (busy || leavingConversation) return;
         ShowConversationArea();
-        recognizingSpeech = mode.IsAi && recording.IsRecording;
         discardingInput = false; busy = true; operation = new CancellationTokenSource(); UpdateControls();
         try
         {
@@ -946,10 +784,8 @@ public sealed partial class MainPage : ContentPage
                 draft.Unfocus();
                 ++playbackRevision;
                 playback.Stop();
-                if (IsDemo && !recording.HasTurn && !string.IsNullOrEmpty(demoPrefilledText) && recording.Text == demoPrefilledText)
-                    recording.Edit("");
                 await recording.StartAsync(CultureInfo.GetCultureInfo(SourceLanguage.Culture), operation.Token,
-                    mode.IsAi ? [CultureInfo.GetCultureInfo(first.Culture), CultureInfo.GetCultureInfo(second.Culture)] : null);
+                    null);
                 SetStatus(null);
             }
         }
@@ -969,31 +805,21 @@ public sealed partial class MainPage : ContentPage
 
     async Task SendTextAsync()
     {
-        if (busy || promptingForSignIn || leavingConversation) return;
-        if (!IsDemo && !auth.IsConnected) { await ShowSignInRequiredAsync(); return; }
+        if (busy || leavingConversation) return;
         if (!recording.HasTurn && string.IsNullOrWhiteSpace(recording.Text) && pendingImage is null) return;
         draft.Unfocus();
         ++playbackRevision; playback.Stop();
-        recognizingSpeech = mode.IsAi && recording.IsRecording;
         discardingInput = false; busy = true; operation = new CancellationTokenSource(); UpdateControls();
         try
         {
             var text = (await recording.FinishAsync(operation.Token)).Trim();
-            recognizingSpeech = false; UpdateControls();
+            UpdateControls();
             if (string.IsNullOrWhiteSpace(text) && pendingImage is null) { SetStatus("No speech detected. Tap the microphone to try again."); return; }
-            if (mode.IsAi)
-            {
-                await AskAiDraftAsync(text, operation.Token);
-                SetStatus(IsDemo ? "Prepared AI reply · choose another demo question or select a speaker." : "AI replied in both languages. Ask a follow-up or select a speaker to translate.");
-            }
-            else
-            {
-                await TranslateDraftAsync(text, operation.Token);
-                SetStatus(IsDemo ? "Prepared translation · choose an example for the next speaker." : "Translated. The next speaker can start recording.");
-            }
+            await TranslateDraftAsync(text, operation.Token);
+            SetStatus("Translated. The next speaker can start recording.");
             await FlushConversationAsync();
         }
-        catch (OperationCanceledException) { recording.Suspend(); SetStatus(mode.IsAi ? "AI request cancelled. Your draft has been kept." : "Translation cancelled. Your draft has been kept."); }
+        catch (OperationCanceledException) { recording.Suspend(); SetStatus("Translation cancelled. Your draft has been kept."); }
         catch (Exception ex) { recording.Suspend(); SetStatus(ex.Message); }
         finally { FinishOperation(); }
     }
@@ -1003,10 +829,8 @@ public sealed partial class MainPage : ContentPage
         SetStatus("Translating …");
         var direction = mode.FromFirst;
         var image = pendingImage;
-        var translated = IsDemo
-            ? DemoConversation.Translate(text, SourceLanguage, TargetLanguage, showTransliteration, await IsDemoMenuAsync(image))
-            : await WithPreviewAsync(ct, "Translating · preview", preview =>
-                translator.TranslateAsync(text, SourceLanguage, TargetLanguage, ct, image, preview, showTransliteration, selectedModelId));
+        var translated = await WithPreviewAsync(ct, "Translating · preview", preview =>
+            translator.TranslateAsync(text, SourceLanguage, TargetLanguage, ct, image, preview, showTransliteration));
         ct.ThrowIfCancellationRequested();
         if (image is not null)
         {
@@ -1046,45 +870,6 @@ public sealed partial class MainPage : ContentPage
         finally { closed = true; livePreview.IsVisible = false; liveTranslation.Text = ""; }
     }
 
-    IEnumerable<AiContextMessage> AiContext()
-    {
-        foreach (var turn in turns.TakeLast(AiChatRequest.MaximumHistoryMessages))
-        {
-            if (turn.Kind == ConversationTurnKind.AiAnswer)
-                yield return new("assistant", $"{turn.Source}: {turn.Original}\n\n{turn.Target}: {turn.Translation}" +
-                    (turn.Citations is { Count: > 0 } links ? "\n\nSources:\n" + string.Join("\n", links.Select((link, index) => $"[{index + 1}] {link.Title}: {link.Url}")) : ""));
-            else if (turn.Kind == ConversationTurnKind.AiQuestion)
-                yield return new("user", turn.Original, turn.Attachment);
-            else
-                yield return new("user", $"Conversation excerpt (background only):\n{turn.Source}: {turn.Original}\n{turn.Target}: {turn.Translation}", turn.Attachment);
-        }
-    }
-
-    async Task AskAiDraftAsync(string text, CancellationToken ct)
-    {
-        SetStatus("AI is answering …");
-        var image = pendingImage;
-        if (IsDemo && image is not null)
-            throw new InvalidOperationException("For the demo menu, select a speaker and send the image. AI demo questions are available under Example.");
-        var reply = IsDemo ? DemoConversation.Ask(text, first, second, showTransliteration)
-            : await WithPreviewAsync(ct, "AI · automatic language detection", preview =>
-            translator.AskAsync(text, first, second, AiContext(), ct, image, preview, showTransliteration, selectedModelId,
-                () => MainThread.BeginInvokeOnMainThread(() =>
-                {
-                    if (pageVisible && busy && operation is not null && operation.Token == ct && !ct.IsCancellationRequested)
-                        SetStatus("Searching the web …");
-                })));
-        ct.ThrowIfCancellationRequested();
-        var primary = reply.FirstLanguageCode == first.Code ? first : second;
-        var secondary = primary.Code == first.Code ? second : first;
-        var inputLanguage = ConversationLanguage.All.FirstOrDefault(x => x.Code == reply.InputLanguageCode)?.Name ?? "Auto-detected";
-        turns.Add(new(inputLanguage, "", text, "", "", "", image, Kind: ConversationTurnKind.AiQuestion));
-        turns.Add(new(primary.Name, secondary.Name, reply.FirstAnswer, reply.SecondAnswer, reply.FirstTransliteration, reply.SecondTransliteration,
-            Kind: ConversationTurnKind.AiAnswer, Citations: reply.Citations, WebSearchUsed: reply.WebSearchUsed));
-        mode.CompleteTurn(first, primary.Code);
-        recording.Clear(); SetAttachment(null);
-    }
-
     void DiscardInput()
     {
         ++playbackRevision;
@@ -1102,7 +887,7 @@ public sealed partial class MainPage : ContentPage
 
     void FinishOperation()
     {
-        operation?.Dispose(); operation = null; busy = false; recognizingSpeech = false;
+        operation?.Dispose(); operation = null; busy = false;
         if (discardingInput)
         {
             recording.Clear(); SyncDraft(); SetAttachment(null);
@@ -1115,32 +900,24 @@ public sealed partial class MainPage : ContentPage
     void UpdateControls()
     {
         messages.IsVisible = !showingConversations;
-        normalConversationList.IsVisible = !IsDemo && showingConversations;
-        demoConversationList.IsVisible = IsDemo && showingConversations;
+        conversationList.IsVisible = showingConversations;
         conversationList.IsEnabled = !busy && !leavingConversation;
         chatBack.IsVisible = !showingConversations;
         newConversation.IsVisible = showingConversations;
         chatBack.IsEnabled = newConversation.IsEnabled = !busy && !leavingConversation;
         composer.IsEnabled = !leavingConversation;
-        draft.Placeholder = mode.IsAi ? "Ask AI …" : "Type a message …";
-        welcomeHint.Text = mode.IsAi ? "Ask AI in either selected language.\nLanguage is detected automatically.\nReplies appear in both languages." : "Microphone: record, pause and resume.\nSend with ↑ to translate and switch speakers.";
-        attachmentHint.Text = mode.IsAi ? "Ask AI about this image" : "Translate image text + your message";
-        livePreview.BackgroundColor = mode.IsAi ? Color.FromArgb("#DDF1DF") : Colors.White;
+        draft.Placeholder = "Type a message …";
+        welcomeHint.Text = "Microphone: record, pause and resume.\nSend with ↑ to translate and switch speakers.";
+        attachmentHint.Text = "Translate image text + your message";
+        livePreview.BackgroundColor = Colors.White;
         firstGreeting.Text = first.Greeting;
         secondGreeting.Text = second.Greeting;
-        draft.PreferredCulture = mode.IsAi ? "" : SourceLanguage.Culture;
-        OnPropertyChanged(nameof(IsAccountConnected));
-        OnPropertyChanged(nameof(IsAccountDisconnected));
-        OnPropertyChanged(nameof(AccountName));
-        OnPropertyChanged(nameof(CanSelectModel));
-        signInCard.IsVisible = !IsDemo && !auth.IsConnected; connect.IsEnabled = !busy && !promptingForSignIn;
-        demoControls.IsVisible = IsDemo;
-        demoExample.IsEnabled = demoExit.IsEnabled = tryDemo.IsEnabled = !busy && !leavingConversation && !promptingForSignIn;
+        draft.PreferredCulture = SourceLanguage.Culture;
         draft.IsReadOnly = busy && (!pausingForEdit || discardingInput);
-        send.IsEnabled = !busy && !promptingForSignIn && ((!IsDemo && !auth.IsConnected) || recording.HasTurn || !string.IsNullOrWhiteSpace(draft.Text) || pendingImage is not null);
+        send.IsEnabled = !busy && (recording.HasTurn || !string.IsNullOrWhiteSpace(draft.Text) || pendingImage is not null);
         attach.IsEnabled = !busy;
         removeAttachment.IsEnabled = !busy;
-        shutter.IsEnabled = !busy && !promptingForSignIn;
+        shutter.IsEnabled = !busy;
         shutter.Text = busy ? "" : recording.IsRecording ? "Ⅱ" : recording.HasTurn ? "▶" : "";
         shutter.ImageSource = !busy && !recording.HasTurn ? ImageSource.FromFile("microphone.png") : null;
         var buttonColor = busy ? Color.FromArgb("#7E96AB") : recording.IsRecording ? Color.FromArgb("#B63E46") : recording.HasTurn ? Color.FromArgb("#E8BD70") : Color.FromArgb("#CF4F55");
@@ -1151,38 +928,17 @@ public sealed partial class MainPage : ContentPage
         SemanticProperties.SetDescription(shutter, recording.IsRecording ? "Pause recording" : recording.HasTurn ? "Resume recording" : "Start recording");
         prompt.Text = busy ? "One moment …" : recording.IsRecording ? $"{SourceLanguage.Name} · speak now" : recording.HasTurn ? "Recording paused" : $"{SourceLanguage.Name} · ready";
         hint.Text = busy ? "Processing your message." : recording.IsRecording ? "Microphone: pause · ↑: send" : recording.HasTurn ? "Resume on the left · send on the right" : "Microphone: record · ↑: send";
-        if (mode.IsAi)
-        {
-            prompt.Text = recognizingSpeech ? "AI · detecting language …" : busy ? "AI · one moment …" : recording.IsRecording ? "AI · auto language · speak now" : recording.HasTurn ? "AI · recording paused" : "AI · auto language · ready";
-            if (recognizingSpeech) hint.Text = "Recognizing speech in the two selected languages.";
-            else if (busy) hint.Text = "AI is answering in both languages.";
-            else if (recording.IsRecording) hint.Text = "Live text · language is checked automatically.";
-            else if (!recording.HasTurn) hint.Text = "Microphone: record · ↑: ask AI";
-        }
-        if (!IsDemo && !auth.IsConnected && !busy)
-        {
-            prompt.Text = "Connect ChatGPT to begin";
-            hint.Text = "Tap the microphone or send button to sign in.";
-            SemanticProperties.SetDescription(shutter, "Connect ChatGPT to enable recording");
-        }
-        SemanticProperties.SetDescription(send, !IsDemo && !auth.IsConnected ? "Connect ChatGPT to send messages" : mode.IsAi ? "Ask AI and receive an answer in both languages" : "Send message, translate and switch speakers");
-        if (IsDemo)
-        {
-            attachmentHint.Text = "Demo menu · prepared translation";
-            if (!busy && !recording.HasTurn) hint.Text = "Record an example or tap ↑ for its prepared response.";
-        }
+        SemanticProperties.SetDescription(send, "Send message, translate and switch speakers");
         var speakerGreen = Color.FromArgb("#D1EEDC");
         var speakerInk = Color.FromArgb("#205C3B");
-        firstSpeaker.BackgroundColor = !mode.IsAi && mode.FromFirst ? speakerGreen : Colors.Transparent;
-        secondSpeaker.BackgroundColor = !mode.IsAi && !mode.FromFirst ? speakerGreen : Colors.Transparent;
-        firstSpeaker.Text = (!mode.IsAi && mode.FromFirst ? "🎙 " : "") + first.SpeakerName;
-        secondSpeaker.Text = (!mode.IsAi && !mode.FromFirst ? "🎙 " : "") + second.SpeakerName;
-        firstSpeaker.TextColor = !mode.IsAi && mode.FromFirst ? speakerInk : Muted; secondSpeaker.TextColor = !mode.IsAi && !mode.FromFirst ? speakerInk : Muted;
-        SemanticProperties.SetDescription(firstSpeaker, $"{first.Name}, " + (!mode.IsAi && mode.FromFirst ? "active speaker" : "select speaker"));
-        SemanticProperties.SetDescription(secondSpeaker, $"{second.Name}, " + (!mode.IsAi && !mode.FromFirst ? "active speaker" : "select speaker"));
-        aiSpeaker.BackgroundColor = mode.IsAi ? Color.FromArgb("#BFE5CA") : Colors.White;
-        SemanticProperties.SetDescription(aiSpeaker, mode.IsAi ? "AI mode active, automatic language detection" : "Ask AI in both conversation languages");
-        firstSpeaker.IsEnabled = secondSpeaker.IsEnabled = aiSpeaker.IsEnabled = !busy && !recording.HasTurn;
+        firstSpeaker.BackgroundColor = mode.FromFirst ? speakerGreen : Colors.Transparent;
+        secondSpeaker.BackgroundColor = !mode.FromFirst ? speakerGreen : Colors.Transparent;
+        firstSpeaker.Text = (mode.FromFirst ? "🎙 " : "") + first.SpeakerName;
+        secondSpeaker.Text = (!mode.FromFirst ? "🎙 " : "") + second.SpeakerName;
+        firstSpeaker.TextColor = mode.FromFirst ? speakerInk : Muted; secondSpeaker.TextColor = !mode.FromFirst ? speakerInk : Muted;
+        SemanticProperties.SetDescription(firstSpeaker, $"{first.Name}, " + (mode.FromFirst ? "active speaker" : "select speaker"));
+        SemanticProperties.SetDescription(secondSpeaker, $"{second.Name}, " + (!mode.FromFirst ? "active speaker" : "select speaker"));
+        firstSpeaker.IsEnabled = secondSpeaker.IsEnabled = !busy && !recording.HasTurn;
         var hasInput = recording.HasTurn || !string.IsNullOrWhiteSpace(draft.Text) || pendingImage is not null;
         cancel.Text = hasInput ? "×  Discard input" : "Cancel";
         cancel.IsVisible = hasInput || (busy && !discardingInput);

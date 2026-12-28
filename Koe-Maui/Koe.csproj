@@ -18,7 +18,6 @@
     <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
   <ItemGroup>
-    <MauiAsset Include="Resources/Raw/demo-menu.png" LogicalName="demo-menu.png" />
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.110" />
     <MauiIcon Include="Resources/AppIcon/appicon.svg" Color="#2458CC" />
     <MauiImage Include="Resources/Images/copy.svg" />
@@ -28,5 +27,20 @@
     <MauiImage Include="Resources/Images/more.svg" />
     <MauiImage Include="Resources/Images/back.svg" />
     <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#F3F5FA" BaseSize="128,128" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Legacy protocol fixtures are compiled only by the existing core tests. -->
+    <Compile Remove="Services/ChatGpt*.cs;Services/KoeJsonContext.cs;Services/OpenAi*.cs;Services/IdTokenValidator.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-ios'">
+    <NativeReference Include="obj/local/libkoe-$(RuntimeIdentifier).a">
+      <Kind>Static</Kind>
+      <ForceLoad>true</ForceLoad>
+      <IsCxx>true</IsCxx>
+      <Frameworks>Accelerate Vision NaturalLanguage Foundation</Frameworks>
+    </NativeReference>
+    <BundleResource Include="obj/local/koe.gguf" LogicalName="koe.gguf" />
+    <BundleResource Include="obj/local/llama-license.txt" LogicalName="llama-license.txt" />
+    <BundleResource Include="obj/local/qwen-license.txt" LogicalName="qwen-license.txt" />
   </ItemGroup>
 </Project>
