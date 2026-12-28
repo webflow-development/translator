@@ -133,4 +133,13 @@ extern "C" char *koe_japanese_reading(const char *text) {
     }
 }
 
+extern "C" char *koe_latin_reading(const char *text) {
+    @autoreleasepool {
+        NSMutableString *reading = [[NSString stringWithUTF8String:text] mutableCopy];
+        if (!CFStringTransform((__bridge CFMutableStringRef)reading, nullptr, kCFStringTransformToLatin, false))
+            return nullptr;
+        return strdup(reading.UTF8String ?: "");
+    }
+}
+
 extern "C" void koe_free(char *text) { free(text); }

@@ -134,7 +134,7 @@ public sealed class SettingsPage : ContentPage
         body.Children.Clear();
 
         Section("Local translation");
-        Note("Qwen2.5 1.5B · on device. Speech recognition may use Apple servers depending on the language.");
+        Note("Google TranslateGemma 4B · on device. Speech recognition may use Apple servers depending on the language.");
         Section("Conversation languages");
         body.Children.Add(SettingsStyle.Group(
             Action("1", "First speaker", () => owner.ChangeLanguageAsync(true), owner.FirstLanguageName),
