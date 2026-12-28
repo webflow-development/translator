@@ -52,7 +52,7 @@ workflows:
             -f net10.0-ios -c Release \
             -p:RuntimeIdentifier=ios-arm64 \
             -p:ArchiveOnBuild=true -p:BuildIpa=true \
-            -p:ApplicationVersion="$(( ${BUILD_NUMBER:-0} + 1 ))" \
+            -p:ApplicationVersion="$BUILD_NUMBER" \
             -p:CodesignKey="$KOE_SIGNING_CERTIFICATE" \
             -p:CodesignProvision="$KOE_SIGNING_PROFILE" \
             -p:IpaPackageDir="$CM_BUILD_DIR/artifacts/" \
