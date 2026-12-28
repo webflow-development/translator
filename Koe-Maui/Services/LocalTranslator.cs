@@ -23,8 +23,19 @@ public sealed class LocalTranslator
                 string Reading(string value, ConversationLanguage language)
                 {
                     if (!readings || !value.Any(c => char.IsLetter(c) && c >= 0x370)) return "";
-                    var system = language.Code == "ja" ? "Hepburn romaji" : "Latin script";
-                    return Generate($"Transliterate the following {language.Name} text into {system}. Return only the pronunciation. Do not translate.", value);
+                    ct.ThrowIfCancellationRequested();
+                    string reading;
+                    if (string.Equals(language.Code.Split('-')[0], "ja", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var pointer = koe_japanese_reading(value);
+                        reading = pointer == IntPtr.Zero ? "" : Take(pointer);
+                    }
+                    else
+                    {
+                        reading = Generate($"Transliterate the following {language.Name} text into Latin script. Return only the pronunciation. Do not translate.", value);
+                    }
+
+                    return IsLatinReading(value, reading) ? reading : "";
                 }
 
                 string Translate(string value, ConversationLanguage from, ConversationLanguage to, Action<string> report)
@@ -53,6 +64,25 @@ public sealed class LocalTranslator
 #else
         throw new PlatformNotSupportedException("Local translation requires the iOS build.");
 #endif
+    }
+
+    // Readings may contain punctuation and numbers. Every letter must be Latin.
+    internal static bool IsLatinReading(string original, string reading)
+    {
+        if (string.IsNullOrWhiteSpace(reading) || string.Equals(original.Trim(), reading.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        bool hasLetters = false;
+        foreach (var rune in reading.EnumerateRunes())
+        {
+            if (!Rune.IsLetter(rune)) continue;
+            hasLetters = true;
+            if (rune.Value is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or
+                >= 0x00C0 and <= 0x02AF or >= 0x1D00 and <= 0x1DBF or >= 0x1E00 and <= 0x1EFF or
+                >= 0x2C60 and <= 0x2C7F or >= 0xA720 and <= 0xA7FF or >= 0xAB30 and <= 0xAB6F))
+                return false;
+        }
+        return hasLetters;
     }
 
 #if IOS
@@ -103,6 +133,7 @@ public sealed class LocalTranslator
     [DllImport("__Internal")] static extern void koe_close(IntPtr session);
     [DllImport("__Internal")] static extern IntPtr koe_ocr(byte[] bytes, int length, [MarshalAs(UnmanagedType.LPUTF8Str)] string language);
     [DllImport("__Internal")] static extern IntPtr koe_language([MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+    [DllImport("__Internal")] static extern IntPtr koe_japanese_reading([MarshalAs(UnmanagedType.LPUTF8Str)] string text);
     [DllImport("__Internal")] static extern void koe_free(IntPtr pointer);
 #endif
 }

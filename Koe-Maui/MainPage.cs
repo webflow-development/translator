@@ -12,8 +12,8 @@ public sealed record ConversationTurn(string Source, string Target, string Origi
     public bool HasTranslation => !string.IsNullOrWhiteSpace(Translation);
     public string TranslatedReadingCaption => "Transliteration · " + TargetTransliteration;
     public string OriginalReadingCaption => "Transliteration · " + SourceTransliteration;
-    public bool TranslationHasReading => !string.IsNullOrWhiteSpace(TargetTransliteration);
-    public bool OriginalHasReading => !string.IsNullOrWhiteSpace(SourceTransliteration);
+    public bool TranslationHasReading => LocalTranslator.IsLatinReading(Translation, TargetTransliteration);
+    public bool OriginalHasReading => LocalTranslator.IsLatinReading(Original, SourceTransliteration);
     public ImageSource? Picture => Attachment is null ? null : ImageSource.FromStream(() => new MemoryStream(Attachment.Bytes, writable: false));
     public bool HasPicture => Attachment is not null;
     public bool HasOriginal => !string.IsNullOrWhiteSpace(Original);

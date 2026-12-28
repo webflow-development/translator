@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <Vision/Vision.h>
 #import <NaturalLanguage/NaturalLanguage.h>
 #include "llama.h"
@@ -93,4 +94,43 @@ extern "C" char *koe_language(const char *text) {
         return strdup(language.UTF8String ?: "");
     }
 }
+extern "C" char *koe_japanese_reading(const char *text) {
+    @autoreleasepool {
+        NSString *source = [NSString stringWithUTF8String:text];
+        CFLocaleRef locale = CFLocaleCreate(kCFAllocatorDefault, CFSTR("ja_JP"));
+        CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(
+            kCFAllocatorDefault, (__bridge CFStringRef)source,
+            CFRangeMake(0, source.length),
+            kCFStringTokenizerUnitWord | kCFStringTokenizerAttributeLatinTranscription, locale);
+        CFRelease(locale);
+        if (!tokenizer) return nullptr;
+
+        NSMutableString *reading = [NSMutableString string];
+        NSUInteger end = 0;
+        while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+            CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+            NSUInteger start = token.location;
+            if (start > end) {
+                [reading appendString:[source substringWithRange:NSMakeRange(end, start - end)]];
+            } else if (end > 0 && start == end) {
+                [reading appendString:@" "];
+            }
+
+            NSString *latin = CFBridgingRelease(CFStringTokenizerCopyCurrentTokenAttribute(
+                tokenizer, kCFStringTokenizerAttributeLatinTranscription));
+            if (latin.length == 0) {
+                NSMutableString *kana = [[source substringWithRange:NSMakeRange(start, token.length)] mutableCopy];
+                CFStringTransform((__bridge CFMutableStringRef)kana, nullptr, kCFStringTransformHiraganaKatakana, true);
+                CFStringTransform((__bridge CFMutableStringRef)kana, nullptr, kCFStringTransformLatinHiragana, true);
+                latin = kana;
+            }
+            [reading appendString:latin];
+            end = start + token.length;
+        }
+        CFRelease(tokenizer);
+        if (end < source.length) [reading appendString:[source substringFromIndex:end]];
+        return strdup(reading.UTF8String ?: "");
+    }
+}
+
 extern "C" void koe_free(char *text) { free(text); }
