@@ -48,19 +48,23 @@ public sealed class LocalTranslator
                 }
                 if (string.IsNullOrWhiteSpace(text)) return new TranslationResult("", "", "", "", photo);
                 var output = Translate(text, source, target, part => preview?.Invoke(new(part, photo?.Translation ?? "")));
-                string corrected;
-                try
+                preview?.Invoke(new(output, photo?.Translation ?? ""));
+                var corrected = text;
+                if (!IsSingleLatinWord(text))
                 {
-                    corrected = Run($"Proofread this {source.Name} text. Correct spelling and grammar only. " +
-                        $"Keep the same language, meaning, names and numbers. Return only the text.\n\n{EscapePromptText(text)}", null, ct);
-                    var detected = Take(koe_language(corrected));
-                    if (detected.Length > 0 && !detected.Split('-')[0].Equals(source.Code.Split('-')[0], StringComparison.OrdinalIgnoreCase))
+                    try
+                    {
+                        corrected = Run($"Proofread this {source.Name} text. Correct spelling and grammar only. " +
+                            $"Keep the same language, meaning, names and numbers. Return only the text.\n\n{EscapePromptText(text)}", null, ct);
+                        var detected = Take(koe_language(corrected));
+                        if (detected.Length > 0 && !detected.Split('-')[0].Equals(source.Code.Split('-')[0], StringComparison.OrdinalIgnoreCase))
+                            corrected = text;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // A failed proofreading pass should not discard a successful translation.
                         corrected = text;
-                }
-                catch (InvalidOperationException)
-                {
-                    // A failed proofreading pass should not discard a successful translation.
-                    corrected = text;
+                    }
                 }
                 return new TranslationResult(output, Reading(corrected, source), Reading(output, target), corrected, photo);
             }, ct);
@@ -91,6 +95,12 @@ public sealed class LocalTranslator
     }
 
 #if IOS
+    static bool IsSingleLatinWord(string text)
+    {
+        var word = text.Trim().TrimEnd('.', '!', '?');
+        return word.All(char.IsLetter) && IsLatinReading("", word);
+    }
+
     static string EscapePromptText(string input) => input
         .Replace("\0", " ")
         .Replace("<start_of_turn>", "‹start_of_turn›")
