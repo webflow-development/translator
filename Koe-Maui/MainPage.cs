@@ -46,11 +46,8 @@ public sealed class MainPage : ContentPage
     INavigation? settingsNavigation;
     int playbackRevision;
     readonly ObservableCollection<ConversationTurn> turns = [];
-    readonly Label liveCaption = new() { FontSize = 11, TextColor = Muted };
     readonly Label welcomeHint = new() { FontSize = 15, TextColor = Muted, HorizontalTextAlignment = TextAlignment.Center, LineHeight = 1.2 };
     readonly Label attachmentHint = new() { FontSize = 11, TextColor = Muted };
-    readonly Label liveTranslation = new() { TextColor = Ink, FontSize = 18, LineHeight = 1.15 };
-    readonly Border livePreview;
     readonly CollectionView messages;
     readonly Label firstGreeting = new() { FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Blue, HorizontalTextAlignment = TextAlignment.Center };
     readonly Label secondGreeting = new() { FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Blue, HorizontalTextAlignment = TextAlignment.Center };
@@ -80,6 +77,17 @@ public sealed class MainPage : ContentPage
     readonly ActivityIndicator progress = new() { Color = Colors.White, WidthRequest = 42, HeightRequest = 42, IsVisible = false, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center, InputTransparent = true, ZIndex = 1 };
     readonly Border shutterRing;
     CancellationTokenSource? operation;
+    DraftTranslation? preparedDraft;
+
+    sealed record DraftRequest(string Text, ConversationLanguage Source, ConversationLanguage Target, bool Readings);
+
+    sealed class DraftTranslation(DraftRequest request)
+    {
+        public DraftRequest Request { get; } = request;
+        public CancellationTokenSource Cancellation { get; } = new();
+        public TaskCompletionSource<bool> SendPressed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<TranslationResult?> Result { get; set; } = Task.FromResult<TranslationResult?>(null);
+    }
     bool busy, pageVisible, syncingDraft, pausingForEdit;
     bool discardingInput;
     readonly ConversationMode mode = new();
@@ -154,19 +162,8 @@ public sealed class MainPage : ContentPage
         turnControls.Add(send, 1, 0);
         cancel.HorizontalOptions = LayoutOptions.Center;
         composer = new VerticalStackLayout { Padding = new Thickness(16, 10, 16, 14), Spacing = 10, BackgroundColor = Color.FromArgb("#E8F2F9"), Children = { languages, attachmentCard, inputBorder, turnCaption, turnControls, cancel, status } };
-        liveTranslation.SetBinding(Label.FontSizeProperty, new Binding(nameof(MessageFontSize), source: this));
-        livePreview = new Border
-        {
-            IsVisible = false, Margin = new Thickness(18, 4), Padding = 12, StrokeThickness = 0,
-            BackgroundColor = Colors.White, StrokeShape = new RoundRectangle { CornerRadius = 16 },
-            Content = new VerticalStackLayout { Spacing = 4, Children =
-            {
-                liveCaption,
-                new ScrollView { MaximumHeightRequest = 120, Content = liveTranslation }
-            } }
-        };
-        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
-        root.Add(header, 0, 0); root.Add(conversationArea, 0, 2); root.Add(livePreview, 0, 3); root.Add(composer, 0, 4);
+        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) } };
+        root.Add(header, 0, 0); root.Add(conversationArea, 0, 1); root.Add(composer, 0, 2);
         root.SizeChanged += (_, _) => ScrollToLatest();
         Content = root;
         SemanticProperties.SetDescription(send, "Send message, translate and switch speakers");
@@ -182,9 +179,17 @@ public sealed class MainPage : ContentPage
             if (recording.HasTurn || !string.IsNullOrWhiteSpace(recording.Text) || pendingImage is not null) DiscardInput();
             else operation?.Cancel();
         };
-        firstSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(true, first.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); } };
-        secondSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(false, second.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); } };
-        draft.TextChanged += (_, _) => { if (!syncingDraft) recording.Edit(draft.Text ?? ""); UpdateControls(); };
+        firstSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(true, first.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); ScheduleDraftTranslation(); } };
+        secondSpeaker.Clicked += (_, _) => { if (!busy && !recording.HasTurn) { mode.SelectSpeaker(false, second.Code); SetStatus(null); UpdateControls(); MarkConversationChanged(); ScheduleDraftTranslation(); } };
+        draft.TextChanged += (_, _) =>
+        {
+            if (!syncingDraft)
+            {
+                recording.Edit(draft.Text ?? "");
+                ScheduleDraftTranslation();
+            }
+            UpdateControls();
+        };
         draft.Focused += async (_, _) =>
         {
             if (leavingConversation) return;
@@ -258,6 +263,7 @@ public sealed class MainPage : ContentPage
 
     public async Task SuspendAndSaveAsync()
     {
+        CancelDraftTranslation();
         playback.Stop();
         if (recording.IsRecording) recording.Suspend();
         await FlushConversationSafelyAsync();
@@ -288,6 +294,7 @@ public sealed class MainPage : ContentPage
 
     void ApplyConversation(ConversationSnapshot? snapshot)
     {
+        CancelDraftTranslation();
         restoringConversation = true; ++saveRevision;
         try
         {
@@ -306,7 +313,7 @@ public sealed class MainPage : ContentPage
             mode.Restore(false, snapshot?.FromFirst ?? true, snapshot?.LastSpeakerCode);
             recording.Edit(snapshot?.Draft ?? "");
             SyncDraft(); SetAttachment(snapshot?.DraftImage);
-            livePreview.IsVisible = false; liveTranslation.Text = ""; SetStatus(null);
+            SetStatus(null);
             conversationDirty = false;
             UpdateControls();
         }
@@ -317,6 +324,7 @@ public sealed class MainPage : ContentPage
     async Task BackToChatsAsync()
     {
         if (leavingConversation || busy) return;
+        CancelDraftTranslation();
         leavingConversation = true; UpdateControls();
         try
         {
@@ -343,6 +351,7 @@ public sealed class MainPage : ContentPage
     async Task StartNewConversationAsync()
     {
         if (leavingConversation || busy) return;
+        CancelDraftTranslation();
         leavingConversation = true; UpdateControls();
         try
         {
@@ -358,6 +367,7 @@ public sealed class MainPage : ContentPage
     async Task OpenConversationInlineAsync(Guid id)
     {
         if (leavingConversation || busy) return;
+        CancelDraftTranslation();
         leavingConversation = true; UpdateControls();
         try { await OpenConversationAsync(id); ShowConversationArea(); }
         finally { leavingConversation = false; UpdateControls(); }
@@ -618,6 +628,7 @@ public sealed class MainPage : ContentPage
 
     protected override void OnDisappearing()
     {
+        CancelDraftTranslation();
         ++playbackRevision;
         playback.Stop();
         if (!pickingAttachment) { pageVisible = false; operation?.Cancel(); recording.Suspend(); }
@@ -628,6 +639,7 @@ public sealed class MainPage : ContentPage
     async Task PickAttachmentAsync()
     {
         if (busy) return;
+        CancelDraftTranslation();
         draft.Unfocus();
         discardingInput = false; busy = true; pickingAttachment = true; operation = new CancellationTokenSource(); UpdateControls();
         try
@@ -770,6 +782,7 @@ public sealed class MainPage : ContentPage
     async Task TogglePauseAsync()
     {
         if (busy || leavingConversation) return;
+        CancelDraftTranslation();
         ShowConversationArea();
         discardingInput = false; busy = true; operation = new CancellationTokenSource(); UpdateControls();
         try
@@ -829,8 +842,9 @@ public sealed class MainPage : ContentPage
         SetStatus("Translating …");
         var direction = mode.FromFirst;
         var image = pendingImage;
-        var translated = await WithPreviewAsync(ct, "Translating · preview", preview =>
-            translator.TranslateAsync(text, SourceLanguage, TargetLanguage, ct, image, preview, showTransliteration));
+        var request = new DraftRequest(text, SourceLanguage, TargetLanguage, showTransliteration);
+        var translated = await TakeDraftTranslationAsync(request, image, ct)
+            ?? await translator.TranslateAsync(text, request.Source, request.Target, ct, image, request.Readings);
         ct.ThrowIfCancellationRequested();
         if (image is not null)
         {
@@ -846,32 +860,63 @@ public sealed class MainPage : ContentPage
         SetStatus(null);
     }
 
-    async Task<T> WithPreviewAsync<T>(CancellationToken ct, string caption, Func<Action<TranslationPreview>, Task<T>> request)
+    void ScheduleDraftTranslation()
     {
-        liveCaption.Text = caption;
-        var closed = false;
-        var scheduled = false;
-        var latest = new TranslationPreview("", "");
-        void Preview(TranslationPreview preview) => MainThread.BeginInvokeOnMainThread(() =>
+        CancelDraftTranslation();
+        if (busy || leavingConversation || !pageVisible || recording.HasTurn || pendingImage is not null)
+            return;
+
+        var text = recording.Text.Trim();
+        if (text.Length == 0) return;
+
+        var current = new DraftTranslation(new DraftRequest(text, SourceLanguage, TargetLanguage, showTransliteration));
+        preparedDraft = current;
+        current.Result = PrepareDraftAsync(current, current.Cancellation.Token);
+    }
+
+    async Task<TranslationResult?> PrepareDraftAsync(DraftTranslation current, CancellationToken ct)
+    {
+        try
         {
-            if (closed || ct.IsCancellationRequested || !pageVisible) return;
-            latest = preview;
-            if (scheduled) return;
-            scheduled = true;
-            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () =>
-            {
-                scheduled = false;
-                if (closed || ct.IsCancellationRequested || !pageVisible) return;
-                liveTranslation.Text = string.Join("\n\n", new[] { latest.Text, latest.ImageText }.Where(x => !string.IsNullOrWhiteSpace(x)));
-                livePreview.IsVisible = !string.IsNullOrWhiteSpace(liveTranslation.Text);
-            });
-        });
-        try { return await request(Preview); }
-        finally { closed = true; livePreview.IsVisible = false; liveTranslation.Text = ""; }
+            try { await current.SendPressed.Task.WaitAsync(TimeSpan.FromMilliseconds(800), ct); }
+            catch (TimeoutException) { /* The draft has been idle long enough to start. */ }
+
+            var request = current.Request;
+            return await translator.TranslateAsync(request.Text, request.Source, request.Target, ct, readings: request.Readings);
+        }
+        catch (Exception)
+        {
+            // Speculative work may be cancelled or fail. Sending uses the normal path to retry.
+            return null;
+        }
+    }
+
+    async Task<TranslationResult?> TakeDraftTranslationAsync(DraftRequest request, ImageAttachment? image, CancellationToken ct)
+    {
+        var current = preparedDraft;
+        if (current is null) return null;
+        if (image is not null || current.Request != request)
+        {
+            CancelDraftTranslation();
+            return null;
+        }
+
+        current.SendPressed.TrySetResult(true);
+        try { return await current.Result.WaitAsync(ct); }
+        finally { CancelDraftTranslation(); }
+    }
+
+    void CancelDraftTranslation()
+    {
+        if (preparedDraft is not { } current) return;
+        preparedDraft = null;
+        current.Cancellation.Cancel();
+        current.Cancellation.Dispose();
     }
 
     void DiscardInput()
     {
+        CancelDraftTranslation();
         ++playbackRevision;
         playback.Stop();
         discardingInput = true;
@@ -879,8 +924,6 @@ public sealed class MainPage : ContentPage
         recording.Clear();
         SyncDraft();
         SetAttachment(null);
-        livePreview.IsVisible = false;
-        liveTranslation.Text = "";
         SetStatus("Input discarded.");
         UpdateControls();
     }
@@ -909,7 +952,6 @@ public sealed class MainPage : ContentPage
         draft.Placeholder = "Type a message …";
         welcomeHint.Text = "Microphone: record, pause and resume.\nSend with ↑ to translate and switch speakers.";
         attachmentHint.Text = "Translate image text + your message";
-        livePreview.BackgroundColor = Colors.White;
         firstGreeting.Text = first.Greeting;
         secondGreeting.Text = second.Greeting;
         draft.PreferredCulture = SourceLanguage.Culture;
