@@ -37,7 +37,7 @@
       <Kind>Static</Kind>
       <ForceLoad>true</ForceLoad>
       <IsCxx>true</IsCxx>
-      <Frameworks>Accelerate Vision NaturalLanguage Foundation CoreFoundation</Frameworks>
+      <Frameworks>Accelerate Vision NaturalLanguage Foundation CoreFoundation Metal MetalKit</Frameworks>
     </NativeReference>
     <BundleResource Include="obj/local/koe.gguf" LogicalName="koe.gguf" />
     <BundleResource Include="obj/local/llama-license.txt" LogicalName="llama-license.txt" />

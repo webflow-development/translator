@@ -32,7 +32,7 @@ extern "C" Session *koe_open(const char *path, const char *prompt, int *error) {
         static llama_model *model = nullptr;
         if (!model) {
             auto mp = llama_model_default_params();
-            mp.n_gpu_layers = 0;
+            mp.n_gpu_layers = llama_supports_gpu_offload() ? -1 : 0;
             model = llama_model_load_from_file(path, mp);
         }
         if (!model) return nullptr;

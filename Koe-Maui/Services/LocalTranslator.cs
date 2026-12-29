@@ -8,8 +8,7 @@ public sealed class LocalTranslator
     static readonly SemaphoreSlim Worker = new(1, 1);
 
     public async Task<TranslationResult> TranslateAsync(string text, ConversationLanguage source,
-        ConversationLanguage target, CancellationToken ct, ImageAttachment? image = null,
-        Action<TranslationPreview>? preview = null, bool readings = true)
+        ConversationLanguage target, CancellationToken ct, ImageAttachment? image = null, bool readings = true)
     {
 #if IOS
         await Worker.WaitAsync(ct);
@@ -28,10 +27,10 @@ public sealed class LocalTranslator
                     return IsLatinReading(value, reading) ? reading : "";
                 }
 
-                string Translate(string value, ConversationLanguage from, ConversationLanguage to, Action<string> report)
+                string Translate(string value, ConversationLanguage from, ConversationLanguage to)
                     => Run($"You are a professional {from.Name} ({from.Code}) to {to.Name} ({to.Code}) translator. " +
                         $"Preserve the source meaning and tone. Write only the {to.Name} translation.\n" +
-                        $"Translate the following {from.Name} text into {to.Name}:\n\n{EscapePromptText(value)}", report, ct);
+                        $"Translate the following {from.Name} text into {to.Name}:\n\n{EscapePromptText(value)}", ct);
 
                 ImageTextTranslation? photo = null;
                 if (image is not null)
@@ -42,20 +41,19 @@ public sealed class LocalTranslator
                     {
                         var code = ConversationLanguage.ResolveSelectedCode(Take(koe_language(raw)), source, target);
                         var (from, to) = code == target.Code ? (target, source) : (source, target);
-                        var result = Translate(raw, from, to, part => preview?.Invoke(new("", part)));
+                        var result = Translate(raw, from, to);
                         photo = new(from.Code, to.Code, raw, result, Reading(raw, from), Reading(result, to));
                     }
                 }
                 if (string.IsNullOrWhiteSpace(text)) return new TranslationResult("", "", "", "", photo);
-                var output = Translate(text, source, target, part => preview?.Invoke(new(part, photo?.Translation ?? "")));
-                preview?.Invoke(new(output, photo?.Translation ?? ""));
+                var output = Translate(text, source, target);
                 var corrected = text;
                 if (!IsSingleLatinWord(text))
                 {
                     try
                     {
                         corrected = Run($"Proofread this {source.Name} text. Correct spelling and grammar only. " +
-                            $"Keep the same language, meaning, names and numbers. Return only the text.\n\n{EscapePromptText(text)}", null, ct);
+                            $"Keep the same language, meaning, names and numbers. Return only the text.\n\n{EscapePromptText(text)}", ct);
                         var detected = Take(koe_language(corrected));
                         if (detected.Length > 0 && !detected.Split('-')[0].Equals(source.Code.Split('-')[0], StringComparison.OrdinalIgnoreCase))
                             corrected = text;
@@ -109,7 +107,7 @@ public sealed class LocalTranslator
         .Replace("<end_of_image>", "‹end_of_image›")
         .Replace("<bos>", "‹bos›").Replace("<eos>", "‹eos›");
 
-    static string Run(string request, Action<string>? preview, CancellationToken ct)
+    static string Run(string request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var path = Foundation.NSBundle.MainBundle.PathForResource("koe", "gguf")
@@ -134,8 +132,7 @@ public sealed class LocalTranslator
                 }
                 if (n <= 0) throw new InvalidOperationException("Local generation failed. Please retry.");
                 output.Write(piece, 0, n);
-                if (++i % 4 == 0 && preview != null)
-                    preview(Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length).TrimEnd('�'));
+                ++i;
             }
             throw new InvalidOperationException("The translation was too long. Please split your message.");
         }
