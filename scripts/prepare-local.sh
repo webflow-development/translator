@@ -4,8 +4,8 @@ cd "$(dirname "$0")/.."
 out="$PWD/Koe-Maui/obj/local"
 mkdir -p "$out"
 case "${1:-}" in
-  ios-arm64) sdk=iphoneos; triple=arm64-apple-ios17.0; metal=ON ;;
-  iossimulator-arm64) sdk=iphonesimulator; triple=arm64-apple-ios17.0-simulator; metal=OFF ;;
+  ios-arm64) sdk=iphoneos; triple=arm64-apple-ios17.0 ;;
+  iossimulator-arm64) sdk=iphonesimulator; triple=arm64-apple-ios17.0-simulator ;;
   *) echo 'Expected ios-arm64 or iossimulator-arm64' >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
@@ -18,7 +18,7 @@ sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
 cmake -S "$src" -B "$work/build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sysroot" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF \
-  -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DGGML_METAL="$metal" -DGGML_METAL_EMBED_LIBRARY="$metal" -DGGML_BLAS=OFF -DGGML_ACCELERATE=ON \
+  -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DGGML_METAL=OFF -DGGML_BLAS=OFF -DGGML_ACCELERATE=ON \
   -DGGML_CPU_ARM_ARCH=armv8-a -DGGML_CCACHE=OFF -DGGML_LLAMAFILE=OFF
 cmake --build "$work/build" --target llama --parallel 4
 xcrun --sdk "$sdk" clang++ -std=c++17 -O3 -fobjc-arc -target "$triple" -isysroot "$sysroot" \
